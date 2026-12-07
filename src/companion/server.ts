@@ -225,6 +225,17 @@ export async function startServer(opts: ServerOptions, listenPort = 0): Promise<
 
     if (method === 'GET' && route[0] === 'ping') { send(res, 200, JSON.stringify({ app: 'md-editor-plus-zed', pid: process.pid }), 'application/json'); return; }
 
+    // Ask the host to show the editor for a file it holds live (used by `md-editor-plus-zed open`).
+    if (method === 'POST' && route[0] === 'open') {
+      if (req.headers.origin) { send(res, 403, 'forbidden'); return; }
+      const file = url.searchParams.get('file') ?? '';
+      if (!path.isAbsolute(file) || !isMarkdownPath(file)) { send(res, 400, 'file must be an absolute path to a Markdown file'); return; }
+      if (!opts.lookupDocument?.(file)) { send(res, 404, 'file is not open in the host'); return; }
+      try { await opts.openUrl(editUrl(file)); send(res, 204, ''); }
+      catch (err) { send(res, 502, `cannot open the window: ${(err as Error).message}`); }
+      return;
+    }
+
     if (method === 'GET' && route[0] === 'dist' && route.length === 2 && /^(webview|diffPane)\.js$/.test(route[1])) {
       try { send(res, 200, await fs.promises.readFile(path.join(opts.distDir, route[1])), MIME['.js']); }
       catch { send(res, 404, 'bundle not built: run npm run compile'); }

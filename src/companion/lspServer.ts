@@ -4,6 +4,7 @@ import { isMarkdownPath } from '../openPath';
 import { LspDocument } from './lspDocument';
 import type { JsonRpcMessage } from './lspProtocol';
 import { startServer, type RunningServer } from './server';
+import { removeLspEntry, writeLspEntry } from './lspRegistry';
 import type { SessionDocument } from './sessionDocument';
 import type { TextEdit } from './textDiff';
 
@@ -21,6 +22,8 @@ export interface LspServerOptions {
   editorCommand: string;
   /** Open a URL in an app window of our own. Used when Zed cannot show documents. */
   openWindow(url: string): Promise<void>;
+  /** Folder for the host registry (default: see lspRegistryDir). */
+  registryDir?: string;
   /** Called on the `exit` notification. */
   exit(code: number): void;
   /** Document change debounce, passed to LspDocument. */
@@ -63,6 +66,7 @@ export class LspServer {
   private initOptions: InitOptions = {};
   private shutdownRequested = false;
   private host: Promise<RunningServer> | null = null;
+  private published = false;
 
   constructor(private readonly options: LspServerOptions) {}
 
@@ -151,6 +155,8 @@ export class LspServer {
     this.docs.clear();
     const host = this.host;
     this.host = null;
+    this.published = false;
+    removeLspEntry(process.pid, this.options.registryDir);
     if (host) await (await host.catch(() => null))?.close();
   }
 
@@ -173,6 +179,21 @@ export class LspServer {
     this.docs.set(td.uri, new LspDocument(td.uri, file, td.text, td.version ?? 0, {
       applyEdit: (uri, version, edits) => this.applyEdit(uri, version, edits),
     }, { debounceMs: this.options.debounceMs, syncWaitMs: this.options.syncWaitMs }));
+    // Start the host now, so `md-editor-plus-zed open` can find this buffer.
+    this.ensureHost().then(() => this.publish(), (err: Error) => log(`host did not start: ${err.message}`));
+  }
+
+  /** Tell `md-editor-plus-zed open` where this host is and which documents it holds. */
+  private publish(): void {
+    const host = this.host;
+    if (!host) return;
+    void host.then((h) => {
+      if (this.host !== host) return;   // disposed meanwhile
+      this.published = true;
+      try {
+        writeLspEntry({ pid: process.pid, port: h.port, token: h.token, documents: [...this.docs.values()].map((d) => d.filePath) }, this.options.registryDir);
+      } catch (err) { log(`cannot write the host registry: ${(err as Error).message}`); }
+    }, () => { /* reported by ensureHost */ });
   }
 
   private didChange(params: unknown): void {
@@ -195,6 +216,7 @@ export class LspServer {
     const doc = uri ? this.docs.get(uri) : undefined;
     if (!uri || !doc) return;
     this.docs.delete(uri);
+    if (this.published) this.publish();
     // Open editor windows keep working: the document now follows the file on disk.
     doc.closeBuffer();
   }

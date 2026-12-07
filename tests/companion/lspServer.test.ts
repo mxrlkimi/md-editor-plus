@@ -42,6 +42,7 @@ beforeEach(() => {
     settingsFile: path.join(tmp, 'settings.json'),
     editorCommand: 'zed',
     openWindow: async (u) => { windows.push(u); },
+    registryDir: path.join(tmp, 'registry'),
     exit: () => { /* tests do not exit */ },
     debounceMs: 0,
     syncWaitMs: 20,

@@ -6,7 +6,7 @@ import { startServer } from './server';
 import { configDir, lockFilePath } from './paths';
 import { LspServer } from './lspServer';
 import { encodeMessage, MessageReader } from './lspProtocol';
-import { openWindow, pingServer, readLock, removeLock, spawnServer, writeLock } from './launcher';
+import { openViaLspHost, openWindow, pingServer, readLock, removeLock, spawnServer, writeLock } from './launcher';
 
 const HELP = `md-editor-plus-zed: open the MD Editor Plus block editor for a Markdown file, from Zed.
 
@@ -67,6 +67,8 @@ async function cmdOpen(args: string[]): Promise<void> {
     // Zed can pass a file it has not saved yet; the editor creates it on first save.
     try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch { /* the editor reports it */ }
   }
+  // The Zed extension's language server may hold this file as a live buffer: show that instead.
+  if (!printUrl && await openViaLspHost(file)) return;
   let lock = readLock();
   if (!lock || !(await pingServer(lock))) lock = await spawnServer(cliPath);
   const url = `http://127.0.0.1:${lock.port}/${lock.token}/edit?file=${encodeURIComponent(file)}`;
@@ -95,6 +97,9 @@ async function cmdLsp(): Promise<void> {
   // Zed closed the pipe: shut down without waiting for `exit`.
   process.stdin.on('end', () => { void server.dispose().then(() => process.exit(0)); });
   process.stdin.resume();
+  const stop = (): void => { void server.dispose().then(() => process.exit(0)); };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
 }
 
 async function cmdStop(): Promise<void> {

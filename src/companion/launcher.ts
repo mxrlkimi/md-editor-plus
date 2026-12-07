@@ -4,6 +4,7 @@ import { spawn } from 'child_process';
 import { findChromiumBinary } from '../host/exportPdf';
 import { launchDetached, openWithSystemHandler, which } from './system';
 import { lockFilePath, stateDir } from './paths';
+import { findLspHost } from './lspRegistry';
 
 export interface LockInfo { pid: number; port: number; token: string }
 
@@ -34,6 +35,23 @@ export async function pingServer(info: LockInfo): Promise<boolean> {
     if (!res.ok) return false;
     const body = await res.json() as { app?: string };
     return body.app === 'md-editor-plus-zed';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ask a language-server host that holds `file` as a live Zed buffer to open its editor page,
+ * with the host's own window logic (openMode). True if it did; false means: use the disk path.
+ */
+export async function openViaLspHost(file: string, registryDir?: string): Promise<boolean> {
+  const entry = findLspHost(file, registryDir);
+  if (!entry) return false;
+  try {
+    const res = await fetch(`http://127.0.0.1:${entry.port}/${entry.token}/open?file=${encodeURIComponent(path.resolve(file))}`, {
+      method: 'POST', signal: AbortSignal.timeout(15_000),
+    });
+    return res.status === 204;
   } catch {
     return false;
   }

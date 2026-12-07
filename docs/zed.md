@@ -23,6 +23,9 @@ There are two ways to use it. They share the same host and you can use both:
 | Edits in the editor | Autosave to the file | Go into the Zed buffer. You save in Zed. |
 | Needs | `md-editor-plus-zed` on the PATH | The same, plus the extension |
 
+If you install the extension too, the same `alt-m` key opens the live buffer. See
+"One key for both modes" below.
+
 ## Requirements
 
 - Node.js 18 or newer.
@@ -85,6 +88,9 @@ applies to Markdown files:
 Use `"extension == md || extension == markdown"` to cover more file types. You can also run
 the task from the command palette: `task: spawn`, then `MD Editor Plus`.
 
+If the Zed extension is installed and running for that file, `alt-m` opens the live buffer
+instead. See "One key for both modes" below. Without the extension, it works as described here.
+
 The first run starts the host in the background. Later runs reuse it and open another window.
 The host exits about 45 seconds after the last window closes.
 
@@ -133,6 +139,7 @@ md-editor-plus-zed stop                           stop the background host
 | `MD_EDITOR_PLUS_CONFIG_DIR` | Settings folder. Default `~/.config/md-editor-plus`. |
 | `MD_EDITOR_PLUS_STATE_DIR` | Browser profile folder for the app window. |
 | `MD_EDITOR_PLUS_LOCK_FILE` | Where the host publishes its port and access token. |
+| `MD_EDITOR_PLUS_LSP_REGISTRY_DIR` | Folder where extension language servers list themselves. |
 
 ## Security
 
@@ -165,6 +172,26 @@ Zed buffer  ◀──── workspace/applyEdit (small text edits) ──── 
   it open. Save in Zed as usual. The window says "Saved" when its edit reached the Zed buffer.
 - **Closing the buffer.** If you close the file in Zed, the window follows the file on disk from
   then on and autosaves to it, as in the task mode.
+
+### One key for both modes
+
+With the extension installed, the `alt-m` task from "Connect it to Zed" gives you live sync in one
+key press. You do not need to change the task or the key binding.
+
+When you run `md-editor-plus-zed open <file>`, it first looks for an extension language server that
+has that file open as a Zed buffer.
+
+- **Found.** It asks that server to open the live-buffer page, the same as the code action does.
+  `openMode` applies: `"showDocument"` lets Zed open the page, `"appWindow"` opens the Chromium
+  window. The task still saves the buffer first, which does no harm.
+- **Not found.** It opens the file-on-disk editor, as before. This happens when the extension is
+  not installed, the file is not open in Zed yet, or the server has stopped.
+
+Each running server writes a small file, `<pid>.json`, to `$XDG_RUNTIME_DIR/md-editor-plus-zed-<uid>-lsp/`
+(or the system temp folder). It lists the server's port, access token and open documents. The
+file has mode `0600` and the server deletes it on exit. If a server crashes, `open` sees that the
+process is gone, ignores the file and deletes it. Set `MD_EDITOR_PLUS_LSP_REGISTRY_DIR` to use
+another folder.
 
 ### Install
 
@@ -208,8 +235,6 @@ speaks the Language Server Protocol on stdin and stdout and logs to stderr.
   language-server-only extensions (no `zed` or `extension` in the ID, a `-lsp` suffix). It is
   not published to the Zed registry yet. It uses extension API 0.7.0, the newest release of the
   `zed_extension_api` crate on crates.io, which current Zed still loads.
-- **Both modes at once.** Do not run the task on a file while the same file is open in the
-  extension window. The task window reads the disk and would show an older text than Zed's buffer.
 - **Many Zed windows.** Zed runs one language server per project window, and each one has its own
   host and page URL.
 
@@ -230,6 +255,7 @@ src/companion/            standalone host
   launcher.ts, cli.ts     `md-editor-plus-zed`
   sessionDocument.ts      what a page needs from its document (a file or a Zed buffer)
   lspServer.ts            language server: sync, code action, showDocument, applyEdit
+  lspRegistry.ts          per-server file that lets `open` find a live buffer
   lspDocument.ts          a document that follows the Zed buffer
   lspProtocol.ts          JSON-RPC framing over stdio
   textDiff.ts             old text and new text to minimal LSP text edits

@@ -24,6 +24,13 @@ export function lockFilePath(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(dir, `md-editor-plus-zed-${uid}.json`);
 }
 
+/** Folder where each running language-server host publishes `<pid>.json` (port, token, open documents). */
+export function lspRegistryDir(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.MD_EDITOR_PLUS_LSP_REGISTRY_DIR) return env.MD_EDITOR_PLUS_LSP_REGISTRY_DIR;
+  const uid = typeof process.getuid === 'function' ? String(process.getuid()) : (env.USERNAME || 'user');
+  return path.join(env.XDG_RUNTIME_DIR || os.tmpdir(), `md-editor-plus-zed-${uid}-lsp`);
+}
+
 /** The nearest ancestor of `file` that looks like a project root, or undefined. */
 export function findProjectRoot(file: string): string | undefined {
   let dir = path.dirname(file);

@@ -9,7 +9,11 @@
 //!   1. `lsp.md-editor-plus-lsp.binary.path` in Zed settings, run as given.
 //!   2. `lsp.md-editor-plus-lsp.settings.host_path`, a path to `md-editor-plus-zed.js`,
 //!      run through Zed's own Node.js.
-//!   3. `md-editor-plus-zed` on the PATH (from `npm link`), run through Zed's own Node.js.
+//!   3. `md-editor-plus-zed` on the PATH (from `npm link`), run directly as a command. It is
+//!      either the script itself (with a `#!/usr/bin/env node` line) or a shim from a version
+//!      manager such as mise or asdf, which hands off to the real script. Running it directly,
+//!      rather than through Zed's Node.js, is what makes shims work: a shim is not JavaScript.
+//!      The worktree's shell environment is passed, so the script's `node` comes from that PATH.
 
 use zed_extension_api::{self as zed, serde_json, settings::LspSettings, LanguageServerId, Result};
 
@@ -36,10 +40,26 @@ fn host_path_setting(settings: &Option<serde_json::Value>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Where the host script is, if it is not set by a binary override.
-fn find_host_script(host_path: Option<String>, worktree: &zed::Worktree) -> Result<String> {
-    host_path
-        .or_else(|| worktree.which(HOST_COMMAND))
+/// How to start the host when no binary override is set.
+#[derive(Debug, PartialEq, Eq)]
+enum HostLaunch {
+    /// A path to `md-editor-plus-zed.js`, run through Zed's own Node.js.
+    NodeScript(String),
+    /// A command found on the PATH (the script or a version manager shim), run directly.
+    Executable(String),
+}
+
+/// Picks the host from the `host_path` setting, else from the PATH lookup.
+/// `which` is only called when `host_path` is not set.
+fn choose_host(
+    host_path: Option<String>,
+    which: impl FnOnce() -> Option<String>,
+) -> Result<HostLaunch> {
+    if let Some(path) = host_path {
+        return Ok(HostLaunch::NodeScript(path));
+    }
+    which()
+        .map(HostLaunch::Executable)
         .ok_or_else(|| NOT_FOUND.to_string())
 }
 
@@ -70,16 +90,61 @@ impl zed::Extension for MdEditorPlusExtension {
             }
         }
 
-        // 2 and 3. A script run through the Node.js that Zed manages.
-        let host_path = settings.as_ref().and_then(|s| host_path_setting(&s.settings));
-        let script = find_host_script(host_path, worktree)?;
         let _ = language_server_id; // one server per extension; the id is always SERVER_ID
-        Ok(zed::Command {
-            command: zed::node_binary_path()?,
-            args: vec![script, LSP_FLAG.to_string()],
-            env,
-        })
+        let host_path = settings
+            .as_ref()
+            .and_then(|s| host_path_setting(&s.settings));
+        match choose_host(host_path, || worktree.which(HOST_COMMAND))? {
+            // 2. A script path from the settings, run through the Node.js that Zed manages.
+            HostLaunch::NodeScript(script) => Ok(zed::Command {
+                command: zed::node_binary_path()?,
+                args: vec![script, LSP_FLAG.to_string()],
+                env,
+            }),
+            // 3. The command on the PATH, run as is: it may be a shim, not a JavaScript file.
+            HostLaunch::Executable(command) => Ok(zed::Command {
+                command,
+                args: vec![LSP_FLAG.to_string()],
+                env,
+            }),
+        }
     }
 }
 
 zed::register_extension!(MdEditorPlusExtension);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_path_setting_wins_and_runs_through_node() {
+        let launch = choose_host(Some("/src/bin/md-editor-plus-zed.js".into()), || {
+            panic!("the PATH is not searched when host_path is set")
+        });
+        assert_eq!(
+            launch,
+            Ok(HostLaunch::NodeScript(
+                "/src/bin/md-editor-plus-zed.js".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn command_on_path_runs_directly() {
+        let shim = "/home/you/.local/share/mise/shims/md-editor-plus-zed";
+        let launch = choose_host(None, || Some(shim.into()));
+        assert_eq!(launch, Ok(HostLaunch::Executable(shim.into())));
+    }
+
+    #[test]
+    fn nothing_found_reports_how_to_install() {
+        assert_eq!(choose_host(None, || None), Err(NOT_FOUND.to_string()));
+    }
+
+    #[test]
+    fn blank_host_path_is_ignored() {
+        let settings = Some(serde_json::json!({ "host_path": "  " }));
+        assert_eq!(host_path_setting(&settings), None);
+    }
+}

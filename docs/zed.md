@@ -209,7 +209,13 @@ The extension does not bundle the host. It looks for it in this order:
 1. `lsp.md-editor-plus-lsp.binary.path` (and `arguments`, default `["--lsp"]`) in your Zed settings.
 2. `lsp.md-editor-plus-lsp.settings.host_path`, the full path to `bin/md-editor-plus-zed.js`.
    Zed runs it with its own Node.js.
-3. `md-editor-plus-zed` on the PATH, run with Zed's own Node.js.
+3. `md-editor-plus-zed` on the PATH, run directly as a command with `--lsp`.
+   It works when that command is the script itself (from `npm link`) or a shim from a version
+   manager such as mise or asdf, which hands off to the real script.
+   Zed starts it with the environment of your login shell, so the script's `#!/usr/bin/env node`
+   line finds `node` on that PATH (Zed's own Node.js is not used here).
+   If your shell's PATH has no `node`, or the shim says the tool is not active (for example after
+   the npm link was removed), use `host_path` instead.
 
 ```json
 {
